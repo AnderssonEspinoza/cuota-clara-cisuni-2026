@@ -4,13 +4,11 @@ from pathlib import Path
 import json, gzip, math, hashlib, warnings, datetime
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier
-from sklearn.pipeline import make_pipeline
-from sklearn.impute import SimpleImputer
-from sklearn.metrics import average_precision_score, brier_score_loss
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = pd.Timestamp("2026-11-02")  # límite exclusivo del Excel
+SIETE_DIAS = pd.Timedelta(days=7)
+UN_DIA = pd.Timedelta(days=1)
 COLUMNS = [
     "cliente",
     "unidad",
@@ -58,8 +56,8 @@ PAY_COLS = [
 ]
 
 
-def load():
-    df = pd.read_excel(ROOT / "datos/millennium-cuotas-y-pagos-1nov.xlsx").iloc[:, :10]
+def load(path=ROOT / "datos/millennium-cuotas-y-pagos-1nov.xlsx"):
+    df = pd.read_excel(path).iloc[:, :10]
     df.columns = COLUMNS
     df = df.dropna(subset=["cliente", "vence"]).copy()
     for c in ["vence", "primero", "completo"]:
@@ -160,10 +158,16 @@ def gps_features(code, day):
     return f
 
 
+def con_pago_siguiente(df):
+    completados = df.groupby(["cliente", "cuota"])["completo"].min()
+    siguientes = pd.MultiIndex.from_arrays([df.cliente, df.cuota + 1])
+    return df.assign(pago_siguiente=completados.reindex(siguientes).to_numpy())
+
+
 class Features:
-    def __init__(self, df):
-        self.df = df
-        self.groups = dict(tuple(df.groupby("cliente")))
+    def __init__(self, df, con_gps=True):
+        self.groups = dict(tuple(con_pago_siguiente(df).groupby("cliente")))
+        self.con_gps = con_gps
         self.cache = {}
         self.gcache = {}
 
@@ -180,10 +184,7 @@ class Features:
             h = g[g.vence < limit].copy()
             complete = h.completo.notna() & (h.completo < limit)
             # Refi sólo se conoce si el pago siguiente ya estaba completo al corte.
-            nextpaid = g.completo.shift(-1).reindex(h.index)
-            refi = (
-                h.comentario.eq("Refinanciada") & nextpaid.notna() & (nextpaid < limit)
-            )
+            refi = h.comentario.eq("Refinanciada") & h.pago_siguiente.lt(limit)
             pending = ~complete & ~refi
             observed = (
                 (limit - pd.Timedelta(seconds=1)).normalize() - h.vence
@@ -242,6 +243,8 @@ class Features:
             out["cuota_adelantada"] = int(
                 (current.completo.notna() & (current.completo < limit)).any()
             )
+        if not self.con_gps:
+            return out
         code = self.groups[client].unidad.dropna().iloc[0]
         # Sólo muestras que terminan ANTES de la fecha de vencimiento y el corte.
         eligible = [
@@ -269,49 +272,66 @@ class Features:
         return out
 
 
-def label(row):
-    if row["comentario"] == "Refinanciada":
+def label(row, conocido_hasta=SNAPSHOT):
+    umbral = row["vence"] + SIETE_DIAS
+    if not umbral < conocido_hasta:
         return 0
-    if pd.notna(row["completo"]):
-        return int((row["completo"] - row["vence"]).days >= 7)
-    return int(row["vence"] + pd.Timedelta(days=7) < SNAPSHOT)
+    siguiente = row.get("pago_siguiente", pd.NaT)
+    if row["comentario"] == "Refinanciada" and pd.notna(siguiente) and siguiente < conocido_hasta:
+        return 0
+    return int(pd.isna(row["completo"]) or row["completo"] >= umbral)
+
+
+def cohorte_cuotas(df, corte):
+    corte = pd.Timestamp(corte).normalize()
+    inicio = corte + UN_DIA
+    fin = corte + 15 * UN_DIA
+    # El segundo entregable excluye cuotas antiguas sin completar, incluso refinanciadas.
+    en_mora = df.loc[
+        df.vence.le(corte - SIETE_DIAS) & (df.completo.isna() | df.completo.ge(inicio)),
+        "cliente",
+    ]
+    return df[df.vence.ge(inicio) & df.vence.lt(fin) & ~df.cliente.isin(en_mora)]
 
 
 def dataset(df, F, kind, cuts, maturity):
     rows = []
-    maturity = pd.Timestamp(maturity) + pd.Timedelta(days=1)
+    conocido_hasta = min(pd.Timestamp(maturity).normalize() + UN_DIA, SNAPSHOT)
+    df = con_pago_siguiente(df)
+    cruces = df.vence + SIETE_DIAS
     for day in cuts:
-        cut = pd.Timestamp(day)
-        target = df[(df.vence > cut) & (df.vence <= cut + pd.Timedelta(days=14))]
-        for client, g in target.groupby("cliente"):
-            if kind == "contrato":
-                # No usar etiquetas cuyo seguimiento de 7 días aún no terminó.
-                if (g.vence.max() + pd.Timedelta(days=7)) >= maturity:
-                    continue
+        cut = pd.Timestamp(day).normalize()
+        inicio = cut + UN_DIA
+        fin = cut + pd.Timedelta(days=15)
+        if kind == "contrato":
+            if fin > conocido_hasta:
+                continue
+            target = df[df.vence.ge(inicio) & df.vence.lt(fin)]
+            candidatos = df[cruces.ge(inicio) & cruces.lt(fin)]
+            positivos = {
+                r.cliente for _, r in candidatos.iterrows() if label(r, conocido_hasta)
+            }
+            for client in sorted(set(target.cliente) | set(candidatos.cliente)):
                 f = F.one(client, day)
-                f.update(
-                    cliente=client, corte=day, y=max(label(r) for _, r in g.iterrows())
-                )
+                f.update(cliente=client, corte=day, y=int(client in positivos))
                 rows.append(f)
-            else:
-                # Cambio de regla: excluye mora al corte INCLUYENDO refinanciadas.
-                old = df[
-                    (df.cliente == client) & (df.vence <= cut - pd.Timedelta(days=7))
-                ]
-                if (
-                    old.completo.isna() | (old.completo >= cut + pd.Timedelta(days=1))
-                ).any():
+            continue
+
+        for client, g in cohorte_cuotas(df, cut).groupby("cliente"):
+            for _, r in g.iterrows():
+                if r.vence + SIETE_DIAS >= conocido_hasta:
                     continue
-                for _, r in g.iterrows():
-                    if r.vence + pd.Timedelta(days=7) >= maturity:
-                        continue
-                    f = F.one(client, day, r.vence, r.cuota)
-                    f.update(cliente=client, corte=day, y=label(r))
-                    rows.append(f)
+                f = F.one(client, day, r.vence, r.cuota)
+                f.update(cliente=client, corte=day, y=label(r, conocido_hasta))
+                rows.append(f)
     return pd.DataFrame(rows)
 
 
 def model():
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.impute import SimpleImputer
+    from sklearn.pipeline import make_pipeline
+
     return make_pipeline(
         SimpleImputer(strategy="constant", fill_value=-1, keep_empty_features=True),
         HistGradientBoostingClassifier(
@@ -327,6 +347,8 @@ def model():
 
 
 def metrics(y, p):
+    from sklearn.metrics import average_precision_score, brier_score_loss
+
     n = len(y)
     k = math.ceil(0.2 * n)
     top = np.argsort(-p, kind="stable")[:k]
@@ -344,165 +366,148 @@ def metrics(y, p):
     )
 
 
+def regla_sencilla(validacion):
+    k = math.ceil(0.2 * len(validacion))
+    orden = validacion.sort_values(
+        ["cuota_adelantada", "hist_tasa_atraso7", "hist_atraso_ultima", "cliente"],
+        ascending=[True, False, False, True],
+        kind="stable",
+    )
+    aciertos = int(orden.head(k).y.sum())
+    positivos = int(validacion.y.sum())
+    return {
+        "aciertos_top20": aciertos,
+        "top20": k,
+        "recall20": aciertos / positivos if positivos else None,
+        "precision20": aciertos / k if k else None,
+    }
+
+
+def agrupar_cuotas(cuotas):
+    ordenadas = cuotas.sort_values("probabilidad", ascending=False, kind="stable")
+    ordenadas = ordenadas.assign(
+        prioritaria=np.arange(len(ordenadas)) < math.ceil(len(ordenadas) * 0.2)
+    )
+    return {
+        cliente: grupo.drop(columns="codigo_cliente").to_dict("records")
+        for cliente, grupo in ordenadas.groupby("codigo_cliente")
+    }
+
+
+def crear_alerta(cliente, probabilidad, prioritaria, f):
+    motives = []
+    if f["hist_pendientes7"] > 0:
+        motives.append(
+            "Presenta cuotas históricas con 7 o más días pendientes al corte"
+        )
+    if f["hist_ultimas3_atraso"] >= 2:
+        motives.append("Las últimas tres cuotas muestran demora observable")
+    if f["hist_tasa_atraso7"] >= 0.2:
+        motives.append("Hay antecedentes de atraso de al menos siete días")
+    if f["hist_parciales"] > 0:
+        motives.append("Existe pago parcial sin completar al corte")
+    if not motives:
+        motives.append(
+            "Patrón de pagos y calendario similar a casos históricos de riesgo"
+        )
+    action = (
+        "Revisión humana del saldo y contacto de apoyo para acordar fecha de pago"
+        if f["hist_pendientes7"]
+        else "Contacto preventivo para confirmar vencimiento y detectar dificultad de pago"
+    )
+    return dict(
+        codigo_cliente=cliente,
+        probabilidad=float(probabilidad),
+        alerta=prioritaria,
+        motivo="; ".join(motives),
+        accion=action,
+        hist_atraso_ultima=(
+            None
+            if pd.isna(f["hist_atraso_ultima"])
+            else float(f["hist_atraso_ultima"])
+        ),
+        pendientes=int(f["hist_pendientes"]),
+        estado="Pendiente de revisión",
+    )
+
+
+def probabilidades(modelo, features, tipo):
+    p = modelo.predict_proba(features[PAY_COLS])[:, 1]
+    if tipo == "cuota":
+        return np.where(features.cuota_adelantada == 1, 0, p)
+    return p
+
+
+def entrenar_por_pagos(df, features, tipo):
+    cortes = ["2026-09-13", "2026-09-20", "2026-09-27", "2026-10-04", "2026-10-11", "2026-10-18"]
+    es_contrato = tipo == "contrato"
+    corte_validacion = cortes[4 if es_contrato else 5]
+    cortes_train = cortes[:2 if es_contrato else 4]
+    train = dataset(df, features, tipo, cortes_train, corte_validacion)
+    val = dataset(df, features, tipo, [corte_validacion], "2026-11-01")
+    m = model().fit(train[PAY_COLS], train.y)
+    reporte = {
+        "corte_validacion": corte_validacion,
+        "entrenamiento_cortes": cortes_train,
+        "etiquetas_train_disponibles_antes_de_validacion": True,
+        "pagos": metrics(val.y, probabilidades(m, val, tipo)),
+        "regla_sencilla": regla_sencilla(val),
+        "modelo_elegido": "pagos",
+    }
+    final = dataset(df, features, tipo, cortes[:5] if es_contrato else cortes, "2026-11-01")
+    return model().fit(final[PAY_COLS], final.y), reporte
+
+
+def predecir_plantilla(plantilla, features, modelo, tipo):
+    filas = []
+    for r in plantilla.itertuples(index=False):
+        datos_cuota = (r.fecha_esperada, int(r.n_cuota)) if tipo == "cuota" else ()
+        filas.append(features.one(r.codigo_cliente, "2026-11-01", *datos_cuota))
+    p = probabilidades(modelo, pd.DataFrame(filas), tipo)
+    return plantilla.assign(probabilidad=np.round(p, 8)), filas
+
+
 def main():
     warnings.filterwarnings("ignore", message="Skipping features")
     df = load()
-    F = Features(df)
+    F = Features(df, con_gps=False)
     (ROOT / "resultados").mkdir(exist_ok=True)
     reports = {}
-    chosen = {}
-    models = {}
-    for kind in ["contrato", "cuota"]:
-        valcut = "2026-10-11" if kind == "contrato" else "2026-10-18"
-        traincuts = (
-            ["2026-09-13", "2026-09-20"]
-            if kind == "contrato"
-            else ["2026-09-13", "2026-09-20", "2026-09-27", "2026-10-04"]
-        )
-        train = dataset(df, F, kind, traincuts, valcut)
-        val = dataset(df, F, kind, [valcut], "2026-11-01")
-        print(
-            kind,
-            "train",
-            len(train),
-            "val",
-            len(val),
-            "positivos",
-            int(val.y.sum()),
-            flush=True,
-        )
-        rep = {
-            "corte_validacion": valcut,
-            "entrenamiento_cortes": traincuts,
-            "etiquetas_train_disponibles_antes_de_validacion": True,
-            "pagos": None,
-            "pagos_gps": None,
-        }
-        scores = {}
-        for name, cols in [("pagos", PAY_COLS), ("pagos_gps", PAY_COLS + GPS_COLS)]:
-            m = model().fit(train[cols], train.y)
-            p = m.predict_proba(val[cols])[:, 1]
-            if kind == "cuota":
-                p = np.where(val.cuota_adelantada == 1, 0, p)
-            rep[name] = metrics(val.y, p)
-            scores[name] = rep[name]["recall20"] or 0
-        # GPS se conserva sólo si aumenta recall, o empata y mejora Brier.
-        use = scores["pagos_gps"] > scores["pagos"] or (
-            scores["pagos_gps"] == scores["pagos"]
-            and rep["pagos_gps"]["brier"] < rep["pagos"]["brier"]
-        )
-        name = "pagos_gps" if use else "pagos"
-        chosen[kind] = name
-        cols = PAY_COLS + (GPS_COLS if use else [])
-        rep["modelo_elegido"] = name
-        rep["delta_recall20"] = scores["pagos_gps"] - scores["pagos"]
-        rep["gps_disponible_validacion"] = int((val.gps_sin_muestra == 0).sum())
-        reports[kind] = rep
-        finalcuts = [
-            "2026-09-13",
-            "2026-09-20",
-            "2026-09-27",
-            "2026-10-04",
-            "2026-10-11",
-        ] + (["2026-10-18"] if kind == "cuota" else [])
-        full = dataset(df, F, kind, finalcuts, "2026-11-01")
-        models[kind] = (model().fit(full[cols], full.y), cols)
     alerts = []
+    cuotas_por_cliente = {}
     for kind, file in [
         ("contrato", "plantilla_predicciones.csv"),
         ("cuota", "plantilla_predicciones_cuota.csv"),
     ]:
         template = pd.read_csv(ROOT / "datos" / file, dtype={"codigo_cliente": str})
-        features = []
-        for _, r in template.iterrows():
-            day = "2026-11-01"
-            if kind == "cuota":
-                due = pd.Timestamp(r.fecha_esperada)
-                # No usar 8 nov para cuotas que ya vencieron: regla estricta.
-                day = (
-                    "2026-11-08" if due >= pd.Timestamp("2026-11-09") else "2026-11-01"
-                )
-                f = F.one(r.codigo_cliente, day, due, int(r.n_cuota))
-            else:
-                f = F.one(r.codigo_cliente, day)
-            features.append(f)
-        X = pd.DataFrame(features)
-        m, cols = models[kind]
-        p = m.predict_proba(X[cols])[:, 1]
-        if kind == "cuota":
-            p = np.where(X.cuota_adelantada == 1, 0, p)
-        template["probabilidad"] = np.round(p, 8)
+        m, reports[kind] = entrenar_por_pagos(df, F, kind)
+        template, features = predecir_plantilla(template, F, m, kind)
         template.to_csv(
             ROOT / "predicciones" / f"predicciones_{kind}.csv",
             index=False,
             float_format="%.8f",
+            lineterminator="\n",
         )
         k = math.ceil(0.2 * len(template))
-        top = set(np.argsort(-p, kind="stable")[:k])
+        top = set(template.sort_values(["probabilidad", "codigo_cliente"], ascending=[False, True]).head(k).index)
         reports[kind]["predicciones"] = len(template)
-        reports[kind]["gps_muestra_disponible_prediccion"] = int(
-            (X.gps_sin_muestra == 0).sum()
-        )
         reports[kind]["top20_alertas"] = k
         if kind == "contrato":
             for n, (_, r) in enumerate(template.iterrows()):
                 f = features[n]
-                motives = []
-                if f["hist_pendientes7"] > 0:
-                    motives.append(
-                        "Presenta cuotas históricas con 7 o más días pendientes al corte"
-                    )
-                if f["hist_ultimas3_atraso"] >= 2:
-                    motives.append("Las últimas tres cuotas muestran demora observable")
-                if f["hist_tasa_atraso7"] >= 0.2:
-                    motives.append("Hay antecedentes de atraso de al menos siete días")
-                if f["hist_parciales"] > 0:
-                    motives.append("Existe pago parcial sin completar al corte")
-                if not motives:
-                    motives.append(
-                        "Patrón de pagos y calendario similar a casos históricos de riesgo"
-                    )
-                gps = (
-                    "Sin muestra GPS; revisar cobertura antes de inferir actividad"
-                    if f["gps_sin_muestra"]
-                    else f"Muestra GPS de 6 h: cobertura {f['gps_cobertura']:.0%}; no representa toda la semana"
-                )
-                action = (
-                    "Revisión humana del saldo y contacto de apoyo para acordar fecha de pago"
-                    if f["hist_pendientes7"]
-                    else "Contacto preventivo para confirmar vencimiento y detectar dificultad de pago"
-                )
-                alerts.append(
-                    dict(
-                        codigo_cliente=r.codigo_cliente,
-                        probabilidad=float(p[n]),
-                        alerta=n in top,
-                        motivo="; ".join(motives),
-                        accion=action,
-                        gps=gps,
-                        gps_cobertura=(
-                            None
-                            if pd.isna(f["gps_cobertura"])
-                            else float(f["gps_cobertura"])
-                        ),
-                        hist_atraso_ultima=(
-                            None
-                            if pd.isna(f["hist_atraso_ultima"])
-                            else float(f["hist_atraso_ultima"])
-                        ),
-                        pendientes=int(f["hist_pendientes"]),
-                        estado="Pendiente de revisión",
-                    )
-                )
+                alerts.append(crear_alerta(r.codigo_cliente, r.probabilidad, n in top, f))
+        else:
+            cuotas_por_cliente = agrupar_cuotas(template)
+    for alerta in alerts:
+        alerta["cuotas"] = cuotas_por_cliente.get(alerta["codigo_cliente"], [])
     reports["limitaciones"] = [
         "Validación retrospectiva interna; no hay resultados reales de noviembre.",
-        "Ventanas GPS de seis horas en domingos seleccionados; no miden kilómetros diarios o semanales.",
-        "Modelos elegidos con la misma validación: métricas de selección, sin test independiente.",
-        "Etiquetas por contrato: alguna cuota con vencimiento en los siguientes 14 días alcanza atraso >=7; confirmar interpretación si el sponsor mide fecha de cruce en vez de vencimiento.",
-        "Para cuotas del 2 al 8 de noviembre sólo se usa corte 1 nov; para las del 9 al 15 se permite GPS del 8 nov sin actualizar pagos posteriores al 1 nov.",
+        "La telemetría GPS se consulta en el mapa del expediente.",
+        "Validación temporal interna, sin test independiente.",
+        "Etiquetas por contrato: alguna cuota alcanza siete días de atraso dentro de los 14 días posteriores al corte.",
     ]
     (ROOT / "resultados/metricas.json").write_text(
-        json.dumps(reports, indent=2, ensure_ascii=False)
+        json.dumps(reports, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     pd.DataFrame([a for a in alerts if a["alerta"]]).sort_values(
         "probabilidad", ascending=False
@@ -512,7 +517,8 @@ def main():
             sorted(alerts, key=lambda x: -x["probabilidad"]),
             ensure_ascii=False,
             indent=2,
-        )
+        ),
+        encoding="utf-8",
     )
     # Para la demo pública, únicamente datos sintéticos; casos reales quedan locales.
     public = {"metricas": reports, "alertas": []}
@@ -521,7 +527,6 @@ def main():
             dict(
                 codigo_cliente=f"DEMO{i+1:03d}",
                 probabilidad=round(0.82 - i * 0.045, 3),
-                gps_cobertura=[0.92, 0.58, None][i % 3],
                 hist_atraso_ultima=[3, 1, 0][i % 3],
                 pendientes=i % 3,
                 alerta=i < 3,
@@ -530,13 +535,12 @@ def main():
                     if i % 2
                     else "Ejemplo ilustrativo: antecedente de atraso"
                 ),
-                gps="Datos sintéticos para demostrar el flujo. Sin ubicación personal.",
                 accion="Contacto preventivo para confirmar vencimiento y detectar dificultad de pago",
                 estado="Por revisar",
             )
         )
     (ROOT / "app/demo.json").write_text(
-        json.dumps(public, ensure_ascii=False, indent=2)
+        json.dumps(public, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     checks = []
     for kind, file, count in [

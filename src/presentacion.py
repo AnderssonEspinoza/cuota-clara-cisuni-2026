@@ -2,12 +2,10 @@
 
 from pathlib import Path
 import json, textwrap, os
-import pandas as pd
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.colors import HexColor, Color
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from modelo import load
 
 ROOT = Path(__file__).resolve().parents[1]
 W, H = 1280, 720
@@ -35,12 +33,7 @@ pdfmetrics.registerFont(
 
 
 def main():
-    m = json.loads((ROOT / "resultados/metricas.json").read_text())
-    df = load()
-    hist = df[df.vence < pd.Timestamp("2026-11-02")]
-    refi = int(hist.comentario.eq("Refinanciada").sum())
-    unpaid = int(hist.completo.isna().sum())
-    contracts = int(df.cliente.nunique())
+    m = json.loads((ROOT / "entrega/metricas.json").read_text(encoding="utf-8"))
     out = ROOT / "entrega/Cuota-Clara-presentacion.pdf"
     c = Canvas(str(out), pagesize=(W, H))
     c.setTitle("Cuota Clara | HACK[CIS] UNI 2026")
@@ -122,7 +115,7 @@ def main():
         350,
         260,
         "GPS agregado",
-        "Muestras de seis horas en domingos seleccionados. Movimiento y calidad de señal. Se descartan las coordenadas de las variables.",
+        "Mapa independiente para consultar actividad y distritos aproximados. El modelo final de riesgo usa el historial de pagos.",
     )
     box(
         865,
@@ -135,7 +128,7 @@ def main():
     lines(
         65,
         195,
-        "Herramientas del asistente: consultar predicciones, priorizar riesgo, comprobar señal y proponer gestión. Modelo boosting; redacción con plantillas, sin LLM.",
+        "El asistente consulta predicciones, prioriza por capacidad y prepara una gestión. La redacción usa plantillas y queda sujeta a revisión humana.",
         width=104,
         size=19,
         gap=31,
@@ -151,7 +144,7 @@ def main():
     page(
         3,
         "El tiempo forma parte del modelo",
-        "La semana adicional cambia la información disponible, no reescribe el pasado",
+        "Los dos archivos usan exclusivamente el historial de pagos al 1 de noviembre",
     )
     box(
         65,
@@ -159,7 +152,7 @@ def main():
         550,
         230,
         "Entregable 1 · contrato",
-        "492 filas. Corte al 1 de noviembre. No admite GPS ni pagos posteriores a ese corte.",
+        "492 contratos. Se estima si una cuota del contrato cumple siete días de atraso entre el 2 y el 15 de noviembre.",
     )
     box(
         665,
@@ -167,7 +160,7 @@ def main():
         550,
         230,
         "Entregable 2 · cuota",
-        "702 filas. Vencimientos del 2 al 15. GPS del 8 nov sólo para cuotas del 9 al 15; pagos congelados al 1 nov.",
+        "702 cuotas elegibles, dos por cliente. Vencen del 2 al 15. Cuenta el pago con siete días de demora o la cuota impaga al 30 nov.",
     )
     lines(
         65,
@@ -191,41 +184,32 @@ def main():
         "¿Las señales GPS mejoran la anticipación?",
         "Resultados retrospectivos de selección; todavía no hay resultados reales de noviembre",
     )
-    y = 532
-    for kind, title in [("contrato", "Contrato"), ("cuota", "Cuota")]:
-        r = m[kind]
-        text(65, y, title, 24, bold=True)
-        text(
-            280,
-            y,
-            f"Validación {r['corte_validacion']} · {r['pagos']['n']} casos · {r['pagos']['positivos']} atrasos",
-            17,
-            MUTED,
-        )
-        y -= 50
-        for name, label in [("pagos", "Sólo pagos"), ("pagos_gps", "Pagos + GPS")]:
-            a = r[name]
-            v = a["recall20"] or 0
-            text(90, y, label, 18)
-            c.setFillColor(HexColor("#dce7f1"))
-            c.roundRect(300, y - 5, 600, 22, 4, fill=1, stroke=0)
-            c.setFillColor(BLUE if name == "pagos" else GREEN)
-            c.roundRect(300, y - 5, 600 * v, 22, 4, fill=1, stroke=0)
-            text(930, y, f"{v:.1%}", 22, bold=True)
-            text(1050, y, f"{a['aciertos_top20']}/{a['positivos']}", 16, MUTED)
-            y -= 42
-        text(
-            90,
-            y,
-            f"Elegido: {'pagos + GPS' if r['modelo_elegido']=='pagos_gps' else 'sólo pagos'}. Cambio de recall: {r['delta_recall20']*100:+.1f} puntos.",
-            16,
-            MUTED,
-        )
-        y -= 64
+    text(65, 529, "Contratos · corte 11 oct · 498 casos · 142 atrasos", 24, bold=True)
+    r = m["contrato"]
+    y = 471
+    for nombre, aciertos in [
+        ("Solo pagos", r["pagos"]["aciertos_top20"]),
+        ("Regla sencilla", r["regla_sencilla"]["aciertos_top20"]),
+        ("Pagos + GPS", 82),
+    ]:
+        v = aciertos / r["pagos"]["positivos"]
+        text(85, y, nombre, 20)
+        c.setFillColor(HexColor("#dce7f1"))
+        c.roundRect(305, y - 4, 565, 22, 4, fill=1, stroke=0)
+        c.setFillColor(BLUE if nombre == "Solo pagos" else GREEN)
+        c.roundRect(305, y - 4, 565 * v, 22, 4, fill=1, stroke=0)
+        text(905, y, f"{v:.1%}".replace(".", ","), 23, bold=True)
+        text(1040, y, f"{aciertos}/142", 18, MUTED)
+        y -= 53
+    q = m["cuota"]
+    aciertos = q["pagos"]["aciertos_top20"]
+    positivos = q["pagos"]["positivos"]
+    text(65, 251, "Cuotas · corte 18 oct · 365 casos", 23, bold=True)
+    text(65, 205, f"Solo pagos y regla sencilla capturaron {aciertos} de {positivos} atrasos (70,7%).", 21)
     lines(
         65,
         100,
-        "Recall@20% mide cuántos atrasos se capturan al revisar el 20% de mayor riesgo. No es exactitud general. La muestra y el único holdout limitan las conclusiones.",
+        "Recall@20% mide qué proporción de los atrasos se capturó al revisar el 20% de mayor riesgo. La comparación con GPS usa muestras reales de seis horas en dos fechas.",
         width=110,
         size=15,
         gap=24,
@@ -236,7 +220,7 @@ def main():
         "De la alerta al siguiente paso",
         "Demostración del prototipo con casos sintéticos, sin mostrar contratos reales",
     )
-    img = ROOT / "entrega/prototipo-desktop.png"
+    img = Path(os.environ.get("CUOTA_CLARA_CAPTURA", ROOT / "entrega/prototipo-desktop.png"))
     if img.exists():
         c.drawImage(
             str(img),
@@ -251,7 +235,7 @@ def main():
     lines(
         915,
         520,
-        "1. Elegir un caso\n2. Leer motivo y cobertura\n3. Preparar contacto\n4. Registrar revisión",
+        "1. Elegir una cuota\n2. Leer el motivo\n3. Preparar el contacto\n4. Revisar el borrador",
         width=24,
         size=20,
         gap=35,
@@ -266,15 +250,15 @@ def main():
     c.showPage()
     page(
         6,
-        "Un hallazgo que cambia la operación",
-        "No conviene gestionar como impago todo lo que carece de pago visible",
+        "La refinanciación cambia a quién se prioriza",
+        "Elegibilidad por cuota y evidencia disponible al corte",
     )
-    text(65, 480, str(refi), 92, BLUE, bold=True)
-    text(340, 488, "cuotas históricas refinanciadas", 30, bold=True)
+    text(65, 480, "351", 92, BLUE, bold=True)
+    text(340, 488, "clientes elegibles para la predicción por cuota", 28, bold=True)
     lines(
         340,
         430,
-        f"De {unpaid} cuotas históricas sin completar al corte, {refi} figuran refinanciadas. Su definición oficial indica que no deben tratarse como impagas.",
+        "Cada uno tiene dos cuotas en la plantilla. Se excluyen los contratos con una cuota del 25 oct o anterior aún sin completar al 1 nov.",
         width=59,
         size=23,
         gap=36,
@@ -282,7 +266,7 @@ def main():
     lines(
         65,
         285,
-        "Separar el estado contractual del calendario de la cuota evita contactos equivocados. El cambio de regla excluye de la cohorte evaluada los contratos en mora, incluidas refinanciadas: se respeta la plantilla oficial.",
+        "La exclusión también abarca cuotas antiguas marcadas como refinanciadas. Para las variables, el modelo reconoce la refinanciación cuando consta el pago de la cuota siguiente al corte.",
         width=93,
         size=23,
         gap=37,
@@ -334,17 +318,6 @@ def main():
     )
     c.showPage()
     c.save()
-    (ROOT / "resultados/hallazgo.json").write_text(
-        json.dumps(
-            dict(
-                contratos=contracts,
-                cuotas_historia=len(hist),
-                refinanciadas=refi,
-                sin_completar=unpaid,
-            ),
-            indent=2,
-        )
-    )
     print(out)
 
 

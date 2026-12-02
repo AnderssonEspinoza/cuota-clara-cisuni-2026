@@ -15,42 +15,87 @@
           <path d="M8 24V12l10-6 10 6v12l-10 6zM8 12l10 6 10-6M18 18v12" /></svg
         ><span>Cuota Clara</span>
       </div>
-      <p>Cobranzas preventivas</p>
       <nav aria-label="Secciones">
-        <button class="nav-active" data-view="casos">Casos por revisar</button
-        ><button data-view="validacion">Validación del modelo</button
-        ><button data-view="reglas">Cortes y reglas</button>
+        <button class="nav-active" type="button" data-view="cuotas" aria-current="page">Cuotas</button>
+        <button type="button" data-view="casos">Contratos</button>
+        <button type="button" data-view="validacion">Validación del modelo</button>
+        <button type="button" data-view="reglas">Cortes y reglas</button>
       </nav>
-      <div class="nav-bottom">
-        HACK[CIS] UNI 2026<br />Track Millennium<br /><span id="modo"
-          >Cargando…</span
-        >
-      </div>
+      <span class="nav-modo" id="modo">Cargando…</span>
     </aside>
     <main id="principal">
-      <header>
+      <header class="page-header">
         <div>
-          <h1>Anticipa la próxima dificultad.</h1>
-          <p>Prioriza el contacto y prepara una gestión de apoyo.</p>
+          <h1 id="vista-titulo">Cuotas por revisar</h1>
+          <p id="vista-descripcion">Encuentra una cuota y revisa su riesgo antes del vencimiento.</p>
         </div>
-        <span class="corte">Corte contractual · 1 nov 2026</span>
+        <button id="guia-cuota" class="secondary" type="button" disabled>Probar un caso</button>
       </header>
-      <section id="casos" class="view">
-        <div class="summary">
-          <div>
-            <strong id="total">—</strong><span>contratos evaluados</span>
-          </div>
-          <div>
-            <strong id="prioridad">—</strong><span>en el 20% prioritario</span>
-          </div>
-          <div>
-            <strong id="modelo">—</strong><span>modelo seleccionado</span>
-          </div>
-          <p>
-            Las probabilidades orientan la revisión.<br />Cada gestión la decide
-            una persona.
-          </p>
+      <dl class="summary" id="resumen-cartera" aria-label="Cartera por contrato">
+        <div><dt>Contratos evaluados</dt><dd id="total">—</dd></div>
+        <div><dt>Contratos en el 20% prioritario</dt><dd id="prioridad">—</dd></div>
+      </dl>
+      <section id="cuotas" class="view">
+        <div class="workspace">
+          <section class="queue cuota-lista" aria-label="Lista de cuotas">
+            <div class="filters cuota-filtros">
+              <label class="search">Buscar contrato
+                <input id="cuota-buscar" type="search" placeholder="Código de contrato" autocomplete="off">
+              </label>
+              <label>Vencimiento
+                <select id="cuota-vencimiento">
+                  <option value="">Cualquier fecha</option>
+                  <option value="primera">Del 2 al 8 nov</option>
+                  <option value="segunda">Del 9 al 15 nov</option>
+                </select>
+              </label>
+              <label>Prioridad
+                <select id="cuota-prioridad">
+                  <option value="">Todas</option>
+                  <option value="prioritaria">20% de mayor riesgo</option>
+                  <option value="seguimiento">Seguimiento</option>
+                </select>
+              </label>
+              <label>Estado
+                <select id="cuota-estado">
+                  <option value="">Todos</option>
+                  <option value="pendiente">Por revisar</option>
+                  <option value="revisada">Revisadas</option>
+                </select>
+              </label>
+            </div>
+            <p id="cuota-resultados" class="cuota-resultados" role="status">Cargando cuotas…</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr>
+                  <th scope="col">Cuota y contrato</th>
+                  <th scope="col">Vence</th>
+                  <th scope="col">Riesgo</th>
+                  <th scope="col">Estado</th>
+                </tr></thead>
+                <tbody id="cuota-lista"></tbody>
+              </table>
+            </div>
+            <div class="empty" id="cuota-vacio" hidden>
+              <p>No encontramos cuotas con esos filtros.</p>
+              <button id="cuota-limpiar" class="secondary" type="button">Limpiar filtros</button>
+            </div>
+          </section>
+          <article class="expediente cuota-expediente" aria-label="Detalle de la cuota">
+            <div id="cuota-detalle"><p>Selecciona una cuota para ver el motivo y el siguiente paso.</p></div>
+            <p id="cuota-guia" role="status" hidden>Lee el motivo y pulsa Preparar borrador para ver una gestión de apoyo.</p>
+            <button id="cuota-preparar" type="button" hidden>Preparar borrador</button>
+            <div id="cuota-plan" hidden></div>
+            <button id="cuota-revisar" class="secondary" type="button" hidden>Registrar revisión de la cuota</button>
+            <p id="cuota-respuesta" role="status"></p>
+            <details id="cuota-contexto" hidden>
+              <summary>Historial y actividad GPS</summary>
+              <div id="cuota-antecedentes"></div>
+            </details>
+          </article>
         </div>
+      </section>
+      <section id="casos" class="view" hidden>
         <div class="workspace">
           <section class="queue" aria-labelledby="cola-titulo">
             <div class="section-head">
@@ -67,7 +112,6 @@
                 >Mostrar<select id="filtro">
                   <option value="todos">Todos los casos</option>
                   <option value="alertas">20% prioritario</option>
-                  <option value="sin-gps">Revisar señal GPS</option>
                 </select></label
               >
             </div>
@@ -108,7 +152,7 @@
           <div>
             <h2>Asistente de priorización</h2>
             <p>
-              Consulta el modelo, revisa la señal y prepara un plan de contacto.
+              Ordena los contratos por riesgo y prepara un plan de contacto.
             </p>
             <small
               >Modelo predictivo + política explicable. Redacción con
@@ -128,7 +172,7 @@
         </section>
       </section>
       <section id="validacion" class="view" hidden>
-        <h2>¿Qué aporta el GPS?</h2>
+        <h2>Prueba histórica del modelo</h2>
         <p>
           Comparación retrospectiva con etiquetas maduras y separación temporal.
           Estas cifras no son resultados reales de noviembre.
@@ -136,8 +180,8 @@
         <div id="metricas"></div>
         <p>
           Recall@20%: proporción de atrasos reales capturados al revisar sólo el
-          20% de mayor riesgo. La misma validación selecciona el modelo; falta
-          una prueba independiente.
+          20% de mayor riesgo. Falta una prueba independiente con los resultados
+          de noviembre.
         </p>
       </section>
       <section id="reglas" class="view" hidden>
@@ -146,23 +190,22 @@
           <article>
             <h3>492 contratos</h3>
             <p>
-              Predicción del 1 de noviembre. Ningún dato de la semana nueva
-              entra en este archivo.
+              Con pagos al 1 de noviembre, estima qué contratos cumplirán siete
+              días de atraso entre el 2 y el 15 de noviembre.
             </p>
           </article>
           <article>
             <h3>702 cuotas</h3>
             <p>
-              Cuotas del 2 al 15 de noviembre. GPS del 8 de noviembre sólo para
-              vencimientos posteriores; los pagos conservan corte del 1 de
+              Cuotas del 2 al 15 de noviembre, con historial de pagos al 1 de
               noviembre.
             </p>
           </article>
           <article>
-            <h3>Silencio es desconocido</h3>
+            <h3>GPS en el expediente</h3>
             <p>
-              Sin reportes no significa cero kilómetros. Las ventanas GPS son
-              muestras de seis horas, no toda la semana.
+              Consulta el mapa del día seleccionado y los intervalos con señal
+              insuficiente. La prioridad de cobranza se calcula con pagos.
             </p>
           </article>
           <article>
@@ -176,9 +219,10 @@
       </section>
       <p id="error" class="error" role="alert" hidden></p>
       <footer>
-        Datos en este equipo. Sin mapas, domicilios ni rutinas personales.
+          Datos en este equipo. La vista GPS muestra zonas aproximadas.
       </footer>
     </main>
+    <script src="/cuotas.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

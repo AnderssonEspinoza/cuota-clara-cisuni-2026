@@ -4,13 +4,13 @@
     "filas": 492,
     "plantilla_exacta": true,
     "probabilidades_validas": true,
-    "sha256": "13268eab984ae593380f19df1e3685a2e7c31ce29c150fd5f36eb7c0b6ef537b"
+    "sha256": "f1e1185479e1cc6234495975ca25222307d720d66307c4c5a6e469dc6c0783b3"
   },
   {
     "archivo": "predicciones_cuota.csv",
     "filas": 702,
     "plantilla_exacta": true,
     "probabilidades_validas": true,
-    "sha256": "4e806eafb6ea4cfb56d80c64c11a6df9a301ddb5ef67e061588cf7d13413808b"
+    "sha256": "6edc267f452979a26fe63e0315364e8a4d32817a050973c4bf0bdee3fde4cf05"
   }
 ]

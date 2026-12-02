@@ -8,8 +8,8 @@ Cobranzas preventivas para el track Millennium de **HACK[CIS] UNI 2026**. Predic
 
 | Archivo | Contenido |
 |---|---|
-| `predicciones/predicciones_contrato.csv` | 492 contratos, corte 1 nov 2026 |
-| `predicciones/predicciones_cuota.csv` | 702 cuotas, cambio de regla 30 nov |
+| `predicciones/predicciones_contrato.csv` | 492 contratos, solo pagos al 1 nov 2026, etiqueta de siete días corregida |
+| `predicciones/predicciones_cuota.csv` | 702 cuotas elegibles, solo pagos al 1 nov 2026 |
 | `entrega/Cuota-Clara-presentacion.pdf` | Siete láminas |
 | `entrega/Cuota-Clara-demo.mp4` | Demostración de menos de un minuto |
 | `docs/RESULTADOS.md` | Comparación retrospectiva y limitaciones |
@@ -32,6 +32,41 @@ Para ver localmente los resultados del reto, después de ejecutar el modelo:
 python3 src/servidor.py --port 8787
 ```
 
+## Abrir el panel local con los archivos del reto
+
+Con Python, pandas y openpyxl instalados, pasa las rutas del Excel y de las dos
+plantillas. Este comando verifica las cohortes y cruza los antecedentes de pagos
+con las probabilidades guardadas en `predicciones/`.
+
+```sh
+python src/cargar_reto.py "ruta/al/Excel.xlsx" "ruta/plantilla_predicciones.csv" "ruta/plantilla_predicciones_cuota.csv"
+python src/servidor.py --port 8787
+```
+
+Añade `--regenerar-contratos` o `--regenerar-cuotas` a `cargar_reto.py` para
+entrenar con solo pagos, regenerar el CSV elegido y actualizar el panel en la
+misma ejecución. Puedes combinar ambas opciones.
+
+Abre http://127.0.0.1:8787. Los expedientes muestran las cuotas del segundo
+entregable que correspondan a cada contrato. Los resultados del cruce se guardan
+en `resultados/`, fuera de Git. El modo público se sigue iniciando con `--demo`.
+
+En el panel local, **Ver mapa GPS** consulta el historial de la unidad si
+`MILLENNIUM_API_KEY` está configurada en el entorno del servidor. La vista usa
+un día a la vez del 25 de octubre al 8 de noviembre (hora de Lima). El mapa
+resalta los distritos con señal y dibuja su secuencia observada, con flechas
+entre centros distritales y sin unir los periodos con señal insuficiente.
+Durante la reproducción, un marcador sigue las franjas GPS aproximadas de 15
+minutos y muestra el distrito observado. La línea del día agrupa la actividad
+en bloques de cinco minutos y une los bloques consecutivos del mismo tipo.
+Un estado predomina cuando ocupa al menos cuatro minutos del bloque.
+Estas consultas son para el mapa del
+expediente y no cambian los cortes ni las probabilidades de la entrega.
+El navegador recibe identificadores de distritos e intervalos agregados de actividad.
+La cartografía pública de Lima y Callao proviene de
+[Perú GeoJSON](https://github.com/joseluisq/peru-geojson-datasets) (licencia MIT
+incluida junto al archivo).
+
 ## Reproducir las predicciones
 
 El organizador debe proporcionar el Excel y las plantillas. **No están en GitHub.** Colocarlos en `datos/` con estos nombres:
@@ -48,7 +83,7 @@ python src/modelo.py
 python -m unittest discover -s tests -v
 ```
 
-`modelo.py` sólo lee archivos locales. Usa la caché GPS autorizada en `datos/gps_cache/` cuando existe. Sin esa caché, puede reproducirse el componente de pagos, pero **no la comparación ni las predicciones exactas del modelo combinado**. Para repetir la entrega completa se necesita la caché del evento o volver a descargarla mientras la API siga habilitada.
+`modelo.py` lee archivos locales y entrena los dos modelos con historial de pagos. Para reproducir la comparación histórica con un modelo combinado se necesitan las muestras GPS del evento. La consulta del mapa se hace desde el servidor del panel local.
 
 Descarga GPS autorizada y con caché:
 
@@ -64,12 +99,14 @@ Para regenerar las láminas: `python src/presentacion.py`. El PDF usa fuentes De
 ## Método y cambio de regla
 
 - **Variables de pagos:** atraso observable, cuotas completadas, pendientes, pagos parciales, demoras recientes y calendario. No usa identificadores como variables predictivas.
-- **Variables GPS:** cobertura de intervalos, velocidad y movimiento en una muestra de seis horas, distancia integrada sólo entre puntos separados por cinco minutos o menos. No usa latitud, longitud, domicilio ni zonas personales como variables.
+- **Comparación histórica con GPS:** se evaluó cobertura de intervalos, velocidad, movimiento y distancia observada en muestras de seis horas. La telemetría queda para la consulta del mapa en el panel.
 - **Modelo:** gradient boosting con imputación explícita de valores desconocidos a -1 e indicador de falta de muestra GPS. Esto no equivale a imputar cero actividad.
 - **Validación purgada:** etiquetas de entrenamiento maduras antes del corte de validación. Un holdout temporal por tarea; no es una prueba independiente posterior a la selección.
-- **Contrato:** alguna cuota con vencimiento en las siguientes dos semanas presenta atraso >=7. Es una interpretación explícita del objetivo descrito; si el sponsor evalúa fecha de cruce de siete días en vez de fecha de vencimiento, debe ajustarse la etiqueta.
-- **Cuota:** se respeta exactamente la cohorte de 702 filas. GPS del 8 nov sólo para vencimientos del 9 al 15; las cuotas del 2 al 8 usan corte del 1 nov. Pagos siempre congelados al 1 nov.
-- **Refinanciación:** no es etiqueta de impago en la regla original. La exclusión de mora del segundo entregable sí incluye refinanciadas, conforme al aviso y a la plantilla oficial.
+- **Contrato:** alguna cuota alcanza siete días de atraso dentro de los 14 días posteriores al corte. Para el corte del 1 nov, el séptimo día tiene que caer entre el 2 y el 15 nov, inclusive. Una cuota que se paga con exactamente siete días de atraso cuenta.
+- **Cuota:** se usa el historial de pagos al 1 nov para las 702 cuotas de la plantilla, con vencimientos del 2 al 15 nov. La cohorte excluye contratos con alguna cuota del 25 oct o anterior sin completar al corte, incluidas refinanciadas. El criterio oficial de evaluación es pago con siete días o más de atraso o cuota todavía impaga al 30 nov.
+- **Refinanciación:** se reconoce cuando la cuota está marcada como «Refinanciada» y consta el pago completo de la cuota siguiente del mismo contrato. En las variables se usa la evidencia disponible al corte de predicción y en las etiquetas, la disponible al cierre de la evaluación. La exclusión de mora del segundo entregable incluye cuotas refinanciadas sin completar, conforme al aviso y a la plantilla oficial.
+
+La comparación en [Resultados](docs/RESULTADOS.md) muestra el efecto de la corrección frente a una regla sencilla. Los dos CSV versionados usan los modelos corregidos de solo pagos. Ejecutar `python src/modelo.py` regenera ambos CSV en `predicciones/`.
 
 Los motivos de gestión son reglas operativas sobre observaciones disponibles. **No son explicaciones causales ni una descomposición SHAP de la probabilidad.** Las probabilidades no cuentan con calibración externa de noviembre.
 
@@ -79,7 +116,7 @@ Codex colaboró con herramientas de terminal, Python, navegador y pruebas para c
 
 ## Qué hace el asistente
 
-Orquesta cuatro herramientas locales: consultar predicciones, priorizar por capacidad, verificar calidad GPS y preparar una gestión. El ranking usa aprendizaje automático; la política y el texto son deterministas. **No hay LLM ni agente conversacional.** La revisión se registra localmente; no hay integraciones de mensajería ni bloqueos de vehículos.
+Consulta las predicciones, prioriza por capacidad y prepara una gestión. El ranking usa aprendizaje automático; la política y el texto son deterministas. **No hay LLM ni agente conversacional.** La revisión se registra localmente; no hay integraciones de mensajería ni bloqueos de vehículos.
 
 ## Pruebas
 

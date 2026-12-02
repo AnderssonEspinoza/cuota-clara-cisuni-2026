@@ -16,6 +16,15 @@ const assert = require("node:assert/strict"),
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(process.env.DEMO_URL || "http://127.0.0.1:8786");
+  await page.getByRole("heading", { name: "Cuotas por revisar" }).waitFor();
+  await page.getByText("24 cuotas de ejemplo", { exact: true }).waitFor();
+  await page.getByLabel("Prioridad", { exact: true }).selectOption("prioritaria");
+  assert.equal(await page.locator("#cuota-lista tr").count(), 5);
+  await page.getByRole("button", { name: "Probar un caso", exact: true }).click();
+  assert.equal(await page.locator("#cuota-lista tr").count(), 24);
+  await page.getByRole("button", { name: "Preparar borrador", exact: true }).click();
+  await page.getByRole("heading", { name: "Borrador para revisión", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Contratos", exact: true }).click();
   await page
     .getByRole("button", { name: "Revisar contrato DEMO001", exact: true })
     .waitFor();
@@ -36,7 +45,7 @@ const assert = require("node:assert/strict"),
   await page.getByLabel("Capacidad de atención").selectOption("30");
   await page.getByRole("button", { name: "Generar plan", exact: true }).click();
   await page.locator("#traza li").last().waitFor();
-  assert.equal(await page.locator("#traza li").count(), 4);
+  assert.equal(await page.locator("#traza li").count(), 3);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Exportar lista" }).click();
   const dl = await download;
@@ -54,7 +63,7 @@ const assert = require("node:assert/strict"),
     .click();
   assert(
     await page
-      .getByRole("heading", { name: "¿Qué aporta el GPS?" })
+      .getByRole("heading", { name: "Prueba histórica del modelo" })
       .isVisible(),
   );
   await page
@@ -66,7 +75,7 @@ const assert = require("node:assert/strict"),
       .isVisible(),
   );
   await page
-    .getByRole("button", { name: "Casos por revisar", exact: true })
+    .getByRole("button", { name: "Contratos", exact: true })
     .click();
   await page.setViewportSize({ width: 390, height: 844 });
   assert(

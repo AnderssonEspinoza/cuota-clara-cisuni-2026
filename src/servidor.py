@@ -2,26 +2,70 @@
 
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-import argparse, json, mimetypes, math, datetime
+from threading import Lock
+import argparse, json, mimetypes, math, datetime, os
+
+from gps_local import ErrorGPS, FECHA_DESDE, FECHA_HASTA, FECHA_INICIAL, consultar
 
 ROOT = Path(__file__).resolve().parents[1]
+REVISION = Lock()
+
+
+def archivo_revisiones(demo, por_cuota=False):
+    nombre = "revisiones_cuotas" if por_cuota else "revisiones"
+    return ROOT / "privado" / (nombre + ("_demo" if demo else "") + ".json")
+
+
+def leer_revisiones(ruta):
+    return json.loads(ruta.read_text(encoding="utf-8")) if ruta.is_file() else {}
+
+
+def clave_cuota(cliente, cuota):
+    return f"{cliente}/{cuota['n_cuota']}/{cuota['fecha_esperada']}"
+
+
+def incorporar_revisiones(datos, demo):
+    contratos = leer_revisiones(archivo_revisiones(demo))
+    cuotas = leer_revisiones(archivo_revisiones(demo, por_cuota=True))
+    for caso in datos["alertas"]:
+        cliente = caso["codigo_cliente"]
+        if cliente in contratos:
+            caso["estado"] = contratos[cliente]["estado"]
+        for cuota in caso.get("cuotas", []):
+            cuota["revisada"] = clave_cuota(cliente, cuota) in cuotas
+    return datos
 
 
 def contexto(demo=False):
     if not demo and (ROOT / "resultados/alertas.json").exists():
-        return {
+        return incorporar_revisiones({
             "modo": "Datos locales del reto",
-            "metricas": json.loads((ROOT / "resultados/metricas.json").read_text()),
-            "alertas": json.loads((ROOT / "resultados/alertas.json").read_text()),
-        }
+            "metricas": json.loads((ROOT / "resultados/metricas.json").read_text(encoding="utf-8")),
+            "alertas": json.loads((ROOT / "resultados/alertas.json").read_text(encoding="utf-8")),
+            "gps_rango": {
+                "desde": FECHA_DESDE.isoformat(),
+                "hasta": FECHA_HASTA.isoformat(),
+                "inicial": FECHA_INICIAL.isoformat(),
+            },
+        }, False)
     p = ROOT / "app/demo.json"
     if not p.exists():
         return {"modo": "Demo sintética", "metricas": {}, "alertas": []}
-    return dict(json.loads(p.read_text()), modo="Demo sintética")
+    datos = dict(json.loads(p.read_text(encoding="utf-8")), modo="Demo sintética")
+    for i, caso in enumerate(datos["alertas"]):
+        caso["cuotas"] = [
+            {
+                "n_cuota": 8 + i + semana,
+                "fecha_esperada": f"2026-11-{2 + i % 7 + semana * 7:02d}",
+                "probabilidad": round(caso["probabilidad"] * (0.9 + 0.1 * semana), 3),
+            }
+            for semana in range(2)
+        ]
+    return incorporar_revisiones(datos, True)
 
 
-def planificar(data, capacity, client=None):
-    """Agente acotado: consultar modelo -> seleccionar -> comprobar señal -> proponer.
+def planificar(data, capacity, client=None, cuota=None):
+    """Agente acotado: consultar modelo -> seleccionar -> proponer.
     La política operativa es determinista. No es un agente conversacional con LLM.
     """
     cases = data["alertas"]
@@ -38,9 +82,13 @@ def planificar(data, capacity, client=None):
                 "codigo_cliente": c["codigo_cliente"],
                 "motivo": c["motivo"],
                 "accion": c["accion"],
-                "revisar_senal": c.get("gps_cobertura") is None
-                or c["gps_cobertura"] < 0.5,
-                "mensaje_borrador": "Hola, te contactamos para confirmar tu próxima cuota. ¿Necesitas revisar la fecha o conversar sobre una alternativa de pago?",
+                "mensaje_borrador": (
+                    f"Hola, te contactamos para confirmar tu cuota con vencimiento el "
+                    f"{datetime.date.fromisoformat(cuota['fecha_esperada']):%d/%m/%Y}. "
+                    "¿Necesitas revisar la fecha o conversar sobre una alternativa de pago?"
+                    if cuota else
+                    "Hola, te contactamos para confirmar tu próxima cuota. ¿Necesitas revisar la fecha o conversar sobre una alternativa de pago?"
+                ),
                 "requiere_revision_humana": True,
             }
         )
@@ -56,16 +104,23 @@ def planificar(data, capacity, client=None):
                 "resultado": f"{len(selected)} casos seleccionados",
             },
             {
-                "herramienta": "verificar_calidad_gps",
-                "resultado": f"{sum(a['revisar_senal'] for a in actions)} casos requieren revisar señal",
-            },
-            {
                 "herramienta": "proponer_gestion",
                 "resultado": "Borradores preparados; requieren aprobación humana",
             },
         ],
         "acciones": actions,
     }
+
+
+def buscar_cuota(datos, solicitud):
+    for caso in datos["alertas"]:
+        if caso["codigo_cliente"] == solicitud.get("cliente"):
+            return next((
+                cuota for cuota in caso.get("cuotas", [])
+                if cuota["n_cuota"] == solicitud.get("cuota")
+                and cuota["fecha_esperada"] == solicitud.get("vencimiento")
+            ), None)
+    return None
 
 
 def main():
@@ -93,6 +148,8 @@ def main():
                 "/index.html": "index.html",
                 "/estilo.css": "estilo.css",
                 "/app.js": "app.js",
+                "/cuotas.js": "cuotas.js",
+                "/lima-callao.geojson": "lima-callao.geojson",
             }
             if path not in allowed:
                 return self.send({"error": "Ruta no disponible"}, 404)
@@ -102,7 +159,8 @@ def main():
             body = p.read_bytes()
             self.send_response(200)
             self.send_header(
-                "Content-Type", mimetypes.guess_type(str(p))[0] or "text/plain"
+                "Content-Type",
+                "application/geo+json" if p.suffix == ".geojson" else (mimetypes.guess_type(str(p))[0] or "text/plain"),
             )
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -115,35 +173,62 @@ def main():
                 if length > 4096:
                     return self.send({"error": "Solicitud demasiado grande"}, 413)
                 data = json.loads(self.rfile.read(length))
+                if self.path == "/api/gps":
+                    if args.demo:
+                        return self.send({"error": "GPS disponible en el panel local del reto."}, 404)
+                    origin = self.headers.get("Origin")
+                    if origin and origin != f"http://127.0.0.1:{args.port}":
+                        return self.send({"error": "Consulta disponible desde el panel local."}, 403)
+                    archivo = ROOT / "resultados/unidades_gps.json"
+                    clave = os.environ.get("MILLENNIUM_API_KEY")
+                    if not clave or not archivo.is_file():
+                        return self.send({"error": "Falta configurar el acceso local a Millennium."}, 503)
+                    unidades = json.loads(archivo.read_text(encoding="utf-8"))
+                    cliente = data.get("cliente")
+                    unidad = unidades.get(cliente) if isinstance(cliente, str) else None
+                    if not unidad:
+                        return self.send({"error": "Este contrato no tiene una unidad GPS disponible."}, 404)
+                    try:
+                        fecha = datetime.date.fromisoformat(data.get("fecha", FECHA_INICIAL.isoformat()))
+                    except (TypeError, ValueError):
+                        return self.send({"error": "Selecciona una fecha válida."}, 400)
+                    if not FECHA_DESDE <= fecha <= FECHA_HASTA:
+                        return self.send({"error": "La fecha está fuera del periodo GPS del reto."}, 400)
+                    try:
+                        return self.send(consultar(unidad, clave, fecha))
+                    except ErrorGPS as error:
+                        return self.send({"error": str(error)}, error.estado)
                 if self.path == "/api/plan":
                     capacity = int(data.get("capacidad", 20))
                     if capacity not in [10, 20, 30]:
                         return self.send(
                             {"error": "Capacidad debe ser 10, 20 o 30"}, 400
                         )
-                    return self.send(
-                        planificar(contexto(args.demo), capacity, data.get("cliente"))
-                    )
+                    datos = contexto(args.demo)
+                    cuota = buscar_cuota(datos, data) if "cuota" in data else None
+                    if "cuota" in data and cuota is None:
+                        return self.send({"error": "Cuota no encontrada."}, 404)
+                    return self.send(planificar(datos, capacity, data.get("cliente"), cuota))
                 if self.path == "/api/revisar":
                     client = data.get("cliente")
-                    known = {
-                        c["codigo_cliente"] for c in contexto(args.demo)["alertas"]
-                    }
-                    if client not in known:
+                    datos = contexto(args.demo)
+                    if not any(c["codigo_cliente"] == client for c in datos["alertas"]):
                         return self.send({"error": "Contrato no encontrado"}, 404)
-                    p = (
-                        ROOT / "privado/revisiones_demo.json"
-                        if args.demo
-                        else ROOT / "privado/revisiones.json"
-                    )
-                    p.parent.mkdir(exist_ok=True)
-                    current = json.loads(p.read_text()) if p.exists() else {}
-                    current[client] = {
-                        "estado": "Revisado",
-                        "fecha": datetime.datetime.now().isoformat(),
-                        "envio_externo": False,
-                    }
-                    p.write_text(json.dumps(current, indent=2))
+                    cuota = buscar_cuota(datos, data) if "cuota" in data else None
+                    if "cuota" in data and cuota is None:
+                        return self.send({"error": "Cuota no encontrada."}, 404)
+                    ruta = archivo_revisiones(args.demo, por_cuota=cuota is not None)
+                    with REVISION:
+                        ruta.parent.mkdir(exist_ok=True)
+                        current = leer_revisiones(ruta)
+                        current[clave_cuota(client, cuota) if cuota else client] = {
+                            "estado": "Revisada" if cuota else "Revisado",
+                            "fecha": datetime.datetime.now().isoformat(),
+                            "envio_externo": False,
+                        }
+                        temporal = ruta.with_suffix(".tmp")
+                        temporal.write_text(json.dumps(current, indent=2), encoding="utf-8")
+                        temporal.replace(ruta)
                     return self.send(
                         {
                             "ok": True,

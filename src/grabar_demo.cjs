@@ -1,133 +1,66 @@
-/** Grabación real del prototipo con Playwright. El audio se mezcla después con ffmpeg. */
+/** Graba el prototipo público con casos de ejemplo y subtítulos. */
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
-const fs = require("node:fs"),
-  path = require("node:path");
-(async () => {
-  const root = path.resolve(__dirname, ".."),
-    out = path.join(root, "privado/grabacion");
+const fs = require("node:fs");
+const path = require("node:path");
+
+async function main() {
+  const root = path.resolve(__dirname, "..");
+  const out = process.env.CUOTA_CLARA_GRABACION || path.join(root, "privado", "grabacion");
   fs.mkdirSync(out, { recursive: true });
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.BROWSER_EXECUTABLE
-      ? { executablePath: process.env.BROWSER_EXECUTABLE }
-      : {}),
-  });
-  const context = await browser.newContext({
-    viewport: { width: 1600, height: 900 },
-    recordVideo: { dir: out, size: { width: 1600, height: 900 } },
-    reducedMotion: "reduce",
-  });
-  const page = await context.newPage();
-  await page.goto(process.env.DEMO_URL || "http://127.0.0.1:8786");
-  await page.locator("#lista tr").first().waitFor();
-  await page.addStyleTag({
-    content:
-      ".demo-caption{position:fixed;bottom:18px;left:12%;right:4%;z-index:999;background:rgba(10,31,54,.95);color:#fff;text-align:center;padding:13px 24px;border-radius:7px;font-size:22px;line-height:1.35;font-weight:500;pointer-events:none}",
-  });
-  await page.evaluate(() => {
-    const c = document.createElement("div");
-    c.className = "demo-caption";
-    c.id = "demo-caption";
-    document.body.append(c);
-  });
-  const start = Date.now();
-  async function at(seconds, fn) {
-    const wait = seconds * 1000 - (Date.now() - start);
-    if (wait > 0) await page.waitForTimeout(wait);
-    await fn();
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXECUTABLE });
+  try {
+    const size = { width: 1440, height: 900 };
+    const context = await browser.newContext({
+      viewport: size, recordVideo: { dir: out, size }, reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    const nav = (name) => page.getByRole("button", { name, exact: true });
+    await page.goto(process.env.DEMO_URL || "http://127.0.0.1:8786");
+    await page.getByText("24 cuotas de ejemplo", { exact: true }).waitFor();
+    await page.screenshot({ path: path.join(out, "cuotas.png") });
+    await page.addStyleTag({ content: `
+      #demo-caption{position:fixed;bottom:16px;left:15%;right:3%;z-index:999;
+      background:#122d4b;color:#fff;text-align:center;padding:16px;
+      border-radius:8px;font-size:22px;line-height:1.3;pointer-events:none}
+    ` });
+    await page.evaluate(() => {
+      const caption = document.createElement("div");
+      caption.id = "demo-caption";
+      document.body.append(caption);
+    });
+    async function scene(text, seconds) {
+      await page.locator("#demo-caption").evaluate((element, value) => {
+        element.textContent = value;
+      }, text);
+      await page.waitForTimeout(seconds * 1000);
+    }
+    await scene("Cuota Clara anticipa dificultades de pago. La demo pública usa casos de ejemplo.", 5);
+    await page.locator("#cuota-prioridad").selectOption("prioritaria");
+    await scene("Cuotas: filtra el 20% de mayor riesgo y consulta cuándo vence cada cuota.", 6);
+    await page.locator("#cuota-lista button").first().click();
+    await page.locator("#cuota-preparar").click();
+    await page.getByRole("heading", { name: "Borrador para revisión" }).waitFor();
+    await page.locator("#cuota-plan").scrollIntoViewIfNeeded();
+    await scene("El expediente explica el motivo de revisión y permite preparar un contacto para aprobación humana.", 8);
+    await nav("Contratos").click();
+    await page.locator("#filtro").selectOption("alertas");
+    await page.evaluate(() => scrollTo(0, 0));
+    await scene("Por contrato, el ranking anticipa quién puede cumplir siete días de atraso en las dos semanas siguientes.", 6);
+    await nav("Validación del modelo").click();
+    await page.evaluate(() => scrollTo(0, 0));
+    await scene("En la prueba histórica por contrato, solo pagos detectó 89 de 142 atrasos. El GPS queda para consultar el mapa local.", 8);
+    await nav("Cortes y reglas").click();
+    await page.evaluate(() => scrollTo(0, 0));
+    await scene("Entregamos 492 predicciones por contrato y 702 por cuota, con pagos disponibles al 1 de noviembre.", 6);
+    const video = page.video();
+    await context.close();
+    await video.saveAs(path.join(out, "demo.webm"));
+  } finally {
+    await browser.close();
   }
-  const captions = [
-    [0, "Cuota Clara ayuda a cobranzas a anticipar dificultades de pago."],
-    [
-      4.6,
-      "Esta demostración usa casos sintéticos para proteger los datos del reto.",
-    ],
-    [9.3, "Concentramos la revisión en el 20% de mayor riesgo."],
-    [16.5, "Cada caso muestra un motivo, calidad GPS y una acción de apoyo."],
-    [
-      21.8,
-      "El asistente consulta, prioriza y prepara un borrador de contacto.",
-    ],
-    [27.8, "Una persona revisa la propuesta antes de actuar."],
-    [31.2, "No se envían mensajes automáticamente."],
-    [34.3, "Comparamos pagos frente a pagos + GPS con validación temporal."],
-    [38.8, "Dos entregables: 492 contratos y 702 cuotas."],
-    [44.1, "GPS de la semana nueva sólo antes del vencimiento."],
-    [47.7, "Sin señal significa información desconocida."],
-  ];
-  const actions = [
-    [9.5, () => page.locator("#filtro").selectOption("alertas")],
-    [
-      16.6,
-      () =>
-        page
-          .getByRole("button", {
-            name: "Revisar contrato DEMO002",
-            exact: true,
-          })
-          .click(),
-    ],
-    [
-      21.9,
-      async () => {
-        await page.locator("#planificar").click();
-        await page.locator(".asistente").scrollIntoViewIfNeeded();
-      },
-    ],
-    [
-      25,
-      async () => {
-        await page.locator("#preparar").click();
-        await page.locator("#plan").scrollIntoViewIfNeeded();
-      },
-    ],
-    [28.5, () => page.locator("#revisar").click()],
-    [
-      34.4,
-      async () => {
-        await page
-          .getByRole("button", { name: "Validación del modelo", exact: true })
-          .click();
-        await page.evaluate(() => scrollTo(0, 0));
-      },
-    ],
-    [
-      39,
-      async () => {
-        await page
-          .getByRole("button", { name: "Cortes y reglas", exact: true })
-          .click();
-        await page.evaluate(() => scrollTo(0, 0));
-      },
-    ],
-    [
-      51,
-      async () => {
-        await page
-          .getByRole("button", { name: "Casos por revisar", exact: true })
-          .click();
-        await page.evaluate(() => scrollTo(0, 0));
-      },
-    ],
-  ];
-  const events = [
-    ...captions.map(([t, text]) => [
-      t,
-      () =>
-        page
-          .locator("#demo-caption")
-          .evaluate((e, t) => (e.textContent = t), text),
-    ]),
-    ...actions,
-  ].sort((a, b) => a[0] - b[0]);
-  for (const [t, fn] of events) await at(t, fn);
-  await at(54, async () => {});
-  const video = page.video();
-  await context.close();
-  await video.saveAs(path.join(root, "privado/demo-sin-audio.webm"));
-  await browser.close();
-  console.log("Grabación guardada: privado/demo-sin-audio.webm");
-})().catch((e) => {
-  console.error(e);
-  process.exit(1);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
 });
