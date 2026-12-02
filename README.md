@@ -4,6 +4,8 @@ Cobranzas preventivas para el track Millennium de **HACK[CIS] UNI 2026**. Predic
 
 ## Entrega
 
+[Repositorio público](https://github.com/AnderssonEspinoza/cuota-clara-cisuni-2026) · [Video demo](entrega/Cuota-Clara-demo.mp4) · [Presentación PDF](entrega/Cuota-Clara-presentacion.pdf)
+
 | Archivo | Contenido |
 |---|---|
 | `predicciones/predicciones_contrato.csv` | 492 contratos, corte 1 nov 2026 |

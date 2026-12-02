@@ -1,7 +1,7 @@
 # Cómo entregar
 
 1. Abrir «Mi equipo» en https://hackcis.lat/equipos con la cuenta inscrita.
-2. Pegar el enlace del repositorio indicado en el README o en el archivo local LEEME-PRIMERO.txt.
+2. Pegar el enlace: https://github.com/AnderssonEspinoza/cuota-clara-cisuni-2026.
 3. Adjuntar o enlazar `entrega/Cuota-Clara-demo.mp4` (menos de 60 s).
 4. Adjuntar `entrega/Cuota-Clara-presentacion.pdf` (7 láminas).
 5. Confirmar que el repositorio incluye ambos CSV en `predicciones/` y que el equipo conserva el track Millennium.
