@@ -1,0 +1,25 @@
+{
+  "csv_verificados": [
+    {
+      "archivo": "predicciones_contrato.csv",
+      "filas": 492,
+      "plantilla_exacta": true,
+      "probabilidades_validas": true,
+      "sha256": "13268eab984ae593380f19df1e3685a2e7c31ce29c150fd5f36eb7c0b6ef537b"
+    },
+    {
+      "archivo": "predicciones_cuota.csv",
+      "filas": 702,
+      "plantilla_exacta": true,
+      "probabilidades_validas": true,
+      "sha256": "4e806eafb6ea4cfb56d80c64c11a6df9a301ddb5ef67e061588cf7d13413808b"
+    }
+  ],
+  "pdf_laminas": 7,
+  "video_segundos": 54,
+  "video_resolucion": "1920x1080",
+  "pruebas_temporales": 6,
+  "prueba_interfaz": "búsqueda, filtros, expediente, borrador, revisión, plan, exportación, móvil y rutas privadas",
+  "datos_demo": "sintéticos",
+  "datos_reto_en_git": false
+}

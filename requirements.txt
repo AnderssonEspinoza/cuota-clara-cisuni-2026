@@ -1,0 +1,6 @@
+pandas==3.0.2
+numpy==1.26.4
+openpyxl==3.1.5
+requests>=2.31,<3
+scikit-learn==1.9.1
+reportlab==5.1.3

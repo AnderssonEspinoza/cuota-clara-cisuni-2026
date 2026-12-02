@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:, " />
+    <title>Cuota Clara · Cobranzas preventivas</title>
+    <link rel="stylesheet" href="/estilo.css" />
+  </head>
+  <body>
+    <a class="skip" href="#principal">Ir a los casos</a>
+    <aside class="nav">
+      <div class="marca">
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <path d="M8 24V12l10-6 10 6v12l-10 6zM8 12l10 6 10-6M18 18v12" /></svg
+        ><span>Cuota Clara</span>
+      </div>
+      <p>Cobranzas preventivas</p>
+      <nav aria-label="Secciones">
+        <button class="nav-active" data-view="casos">Casos por revisar</button
+        ><button data-view="validacion">Validación del modelo</button
+        ><button data-view="reglas">Cortes y reglas</button>
+      </nav>
+      <div class="nav-bottom">
+        HACK[CIS] UNI 2026<br />Track Millennium<br /><span id="modo"
+          >Cargando…</span
+        >
+      </div>
+    </aside>
+    <main id="principal">
+      <header>
+        <div>
+          <h1>Anticipa la próxima dificultad.</h1>
+          <p>Prioriza el contacto y prepara una gestión de apoyo.</p>
+        </div>
+        <span class="corte">Corte contractual · 1 nov 2026</span>
+      </header>
+      <section id="casos" class="view">
+        <div class="summary">
+          <div>
+            <strong id="total">—</strong><span>contratos evaluados</span>
+          </div>
+          <div>
+            <strong id="prioridad">—</strong><span>en el 20% prioritario</span>
+          </div>
+          <div>
+            <strong id="modelo">—</strong><span>modelo seleccionado</span>
+          </div>
+          <p>
+            Las probabilidades orientan la revisión.<br />Cada gestión la decide
+            una persona.
+          </p>
+        </div>
+        <div class="workspace">
+          <section class="queue" aria-labelledby="cola-titulo">
+            <div class="section-head">
+              <h2 id="cola-titulo">Orden de atención</h2>
+              <button id="exportar" class="secondary">Exportar lista</button>
+            </div>
+            <div class="filters">
+              <label class="search"
+                >Buscar contrato<input
+                  id="buscar"
+                  placeholder="Código de contrato"
+                  autocomplete="off" /></label
+              ><label
+                >Mostrar<select id="filtro">
+                  <option value="todos">Todos los casos</option>
+                  <option value="alertas">20% prioritario</option>
+                  <option value="sin-gps">Revisar señal GPS</option>
+                </select></label
+              >
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Contrato</th>
+                    <th>Riesgo estimado</th>
+                    <th>Situación</th>
+                  </tr>
+                </thead>
+                <tbody id="lista"></tbody>
+              </table>
+            </div>
+            <p class="empty" id="vacio" hidden>
+              No hay contratos con ese filtro. Prueba otro código.
+            </p>
+            <p class="table-note">
+              Selecciona un contrato para revisar su motivo y próxima acción.
+            </p>
+          </section>
+          <aside class="expediente" aria-labelledby="caso-titulo">
+            <div class="section-head">
+              <h2 id="caso-titulo">Expediente</h2>
+              <span class="tag" id="estado">Por revisar</span>
+            </div>
+            <div id="detalle"><p>Selecciona un contrato de la lista.</p></div>
+            <button id="preparar" disabled>Preparar gestión</button>
+            <div id="plan" hidden></div>
+            <button id="revisar" class="secondary" hidden>
+              Registrar revisión humana
+            </button>
+            <p id="feedback" role="status"></p>
+          </aside>
+        </div>
+        <section class="asistente">
+          <div>
+            <h2>Asistente de priorización</h2>
+            <p>
+              Consulta el modelo, revisa la señal y prepara un plan de contacto.
+            </p>
+            <small
+              >Modelo predictivo + política explicable. Redacción con
+              plantillas, sin LLM.</small
+            >
+          </div>
+          <div class="plan-controls">
+            <label
+              >Capacidad de atención<select id="capacidad">
+                <option value="10">10% de la cartera</option>
+                <option value="20" selected>20% de la cartera</option>
+                <option value="30">30% de la cartera</option>
+              </select></label
+            ><button id="planificar">Generar plan</button>
+          </div>
+          <ol id="traza" aria-live="polite"></ol>
+        </section>
+      </section>
+      <section id="validacion" class="view" hidden>
+        <h2>¿Qué aporta el GPS?</h2>
+        <p>
+          Comparación retrospectiva con etiquetas maduras y separación temporal.
+          Estas cifras no son resultados reales de noviembre.
+        </p>
+        <div id="metricas"></div>
+        <p>
+          Recall@20%: proporción de atrasos reales capturados al revisar sólo el
+          20% de mayor riesgo. La misma validación selecciona el modelo; falta
+          una prueba independiente.
+        </p>
+      </section>
+      <section id="reglas" class="view" hidden>
+        <h2>Una predicción, un corte verificable.</h2>
+        <div class="rules">
+          <article>
+            <h3>492 contratos</h3>
+            <p>
+              Predicción del 1 de noviembre. Ningún dato de la semana nueva
+              entra en este archivo.
+            </p>
+          </article>
+          <article>
+            <h3>702 cuotas</h3>
+            <p>
+              Cuotas del 2 al 15 de noviembre. GPS del 8 de noviembre sólo para
+              vencimientos posteriores; los pagos conservan corte del 1 de
+              noviembre.
+            </p>
+          </article>
+          <article>
+            <h3>Silencio es desconocido</h3>
+            <p>
+              Sin reportes no significa cero kilómetros. Las ventanas GPS son
+              muestras de seis horas, no toda la semana.
+            </p>
+          </article>
+          <article>
+            <h3>Revisión humana</h3>
+            <p>
+              El sistema prepara un contacto preventivo. No envía mensajes ni
+              aplica bloqueos o sanciones.
+            </p>
+          </article>
+        </div>
+      </section>
+      <p id="error" class="error" role="alert" hidden></p>
+      <footer>
+        Datos en este equipo. Sin mapas, domicilios ni rutinas personales.
+      </footer>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

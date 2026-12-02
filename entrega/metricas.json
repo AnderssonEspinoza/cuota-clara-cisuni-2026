@@ -1,0 +1,79 @@
+{
+  "contrato": {
+    "corte_validacion": "2026-10-11",
+    "entrenamiento_cortes": [
+      "2026-09-13",
+      "2026-09-20"
+    ],
+    "etiquetas_train_disponibles_antes_de_validacion": true,
+    "pagos": {
+      "n": 498,
+      "positivos": 147,
+      "top20": 100,
+      "aciertos_top20": 87,
+      "recall20": 0.5918367346938775,
+      "precision20": 0.87,
+      "average_precision": 0.8030704941001278,
+      "brier": 0.113808979092313
+    },
+    "pagos_gps": {
+      "n": 498,
+      "positivos": 147,
+      "top20": 100,
+      "aciertos_top20": 88,
+      "recall20": 0.5986394557823129,
+      "precision20": 0.88,
+      "average_precision": 0.7889538229248755,
+      "brier": 0.11650284924687393
+    },
+    "modelo_elegido": "pagos_gps",
+    "delta_recall20": 0.006802721088435382,
+    "gps_disponible_validacion": 491,
+    "predicciones": 492,
+    "gps_muestra_disponible_prediccion": 484,
+    "top20_alertas": 99
+  },
+  "cuota": {
+    "corte_validacion": "2026-10-18",
+    "entrenamiento_cortes": [
+      "2026-09-13",
+      "2026-09-20",
+      "2026-09-27",
+      "2026-10-04"
+    ],
+    "etiquetas_train_disponibles_antes_de_validacion": true,
+    "pagos": {
+      "n": 365,
+      "positivos": 58,
+      "top20": 73,
+      "aciertos_top20": 40,
+      "recall20": 0.6896551724137931,
+      "precision20": 0.547945205479452,
+      "average_precision": 0.7143504229941727,
+      "brier": 0.07693983867260963
+    },
+    "pagos_gps": {
+      "n": 365,
+      "positivos": 58,
+      "top20": 73,
+      "aciertos_top20": 39,
+      "recall20": 0.6724137931034483,
+      "precision20": 0.5342465753424658,
+      "average_precision": 0.718572378312759,
+      "brier": 0.07700319626592185
+    },
+    "modelo_elegido": "pagos",
+    "delta_recall20": -0.017241379310344862,
+    "gps_disponible_validacion": 363,
+    "predicciones": 702,
+    "gps_muestra_disponible_prediccion": 696,
+    "top20_alertas": 141
+  },
+  "limitaciones": [
+    "Validación retrospectiva interna; no hay resultados reales de noviembre.",
+    "Ventanas GPS de seis horas en domingos seleccionados; no miden kilómetros diarios o semanales.",
+    "Modelos elegidos con la misma validación: métricas de selección, sin test independiente.",
+    "Etiquetas por contrato: alguna cuota con vencimiento en los siguientes 14 días alcanza atraso >=7; confirmar interpretación si el sponsor mide fecha de cruce en vez de vencimiento.",
+    "Para cuotas del 2 al 8 de noviembre sólo se usa corte 1 nov; para las del 9 al 15 se permite GPS del 8 nov sin actualizar pagos posteriores al 1 nov."
+  ]
+}
